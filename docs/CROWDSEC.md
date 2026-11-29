@@ -18,6 +18,8 @@ Until the first decision sync completes, decision lookups return an error instea
 
 CrowdSec's decision vocabulary is open: `ban`, `captcha`, and any custom remediation a scenario or a `cscli` entry introduces. The bouncer enforces `ban` with the configured ban status code and `captcha` with a CAPTCHA challenge; any other remediation, and any decision carrying no type at all, is denied as a ban and logged at warn level, so an unrecognised remediation never becomes a silent allow. A single IP can hold several remediations at once — the cache keeps one slot per remediation, applies the most severe, and leaves the others in force when one expires.
 
+Because those slots are the unit of accounting, the `active_decisions` metric reported to CrowdSec counts remediations rather than distinct addresses, even though its declared unit is `ip`: an address holding both a ban and a captcha contributes two. Expect one address to appear more than once in that series, and read it as active decisions in force rather than as a count of unique hosts.
+
 ### Generating an API Key
 
 ```bash

@@ -496,6 +496,24 @@ func TestCache_GetDecision(t *testing.T) {
 		assert.Equal(t, want, *got)
 	})
 
+	t.Run("equal severity prefix tie resolves by remediation name", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		captcha := models.Decision{Value: new("10.0.0.0/24"), Type: new("captcha"), Scope: new("Range")}
+		challenge := models.Decision{Value: new("10.0.0.0/24"), Type: new("challenge"), Scope: new("Range")}
+		dc.setDecision("10.0.0.0/24", captcha)
+		dc.setDecision("10.0.0.0/24", challenge)
+
+		for range 400 {
+			dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+			got, err := dc.GetDecision(t.Context(), "10.0.0.7")
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, captcha, *got)
+		}
+	})
+
 	t.Run("nil cidrs table falls through to nil result", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
@@ -945,4 +963,35 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			},
 		}, metricsService.GetSnapshot())
 	})
+}
+
+func TestCache_PublishedSlotMapIsNotMutated(t *testing.T) {
+	dc := newCache(t)
+	dc.syncComplete.Store(true)
+
+	ban := models.Decision{Value: new("192.0.2.11"), Type: new("ban"), Scope: new("Exact")}
+	dc.setDecision(*ban.Value, ban)
+
+	published, ok := dc.decisions.Get(*ban.Value)
+	require.True(t, ok)
+	assert.Equal(t, map[string]models.Decision{"ban": ban}, published)
+
+	captcha := models.Decision{Value: new("192.0.2.11"), Type: new("captcha"), Scope: new("Exact")}
+	dc.setDecision(*captcha.Value, captcha)
+	dc.deleteDecision(*ban.Value, ban)
+
+	assert.Equal(t, map[string]models.Decision{"ban": ban}, published)
+}
+
+func TestCache_GetOriginCounts(t *testing.T) {
+	dc := newCache(t)
+	dc.syncComplete.Store(true)
+
+	ban := models.Decision{Value: new("192.0.2.10"), Type: new("ban"), Scope: new("Exact"), Origin: new("cscli")}
+	captcha := models.Decision{Value: new("192.0.2.10"), Type: new("captcha"), Scope: new("Exact"), Origin: new("cscli")}
+	dc.setDecision(*ban.Value, ban)
+	dc.setDecision(*captcha.Value, captcha)
+
+	assert.Equal(t, map[string]int{"cscli": 2}, dc.GetOriginCounts())
+	assert.Equal(t, 1, dc.Size())
 }
