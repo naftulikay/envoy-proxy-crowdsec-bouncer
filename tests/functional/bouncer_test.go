@@ -352,7 +352,7 @@ func testBouncer(t *testing.T, env *testEnv) {
 			},
 			"active_decisions:cscli:ipv4": {
 				Name:   "active_decisions",
-				Unit:   "ip",
+				Unit:   "decision",
 				Value:  2,
 				Labels: map[string]string{"origin": "cscli", "ip_type": "ipv4"},
 			},
@@ -642,7 +642,7 @@ func testBouncerCaptcha(t *testing.T, env *testEnv) {
 			},
 			"active_decisions:cscli:ipv4": {
 				Name:   "active_decisions",
-				Unit:   "ip",
+				Unit:   "decision",
 				Value:  1,
 				Labels: map[string]string{"origin": "cscli", "ip_type": "ipv4"},
 			},

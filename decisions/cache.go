@@ -354,7 +354,7 @@ func (dc *Cache) reconcileActiveDecisionMetrics() {
 		metricKey := "active_decisions:" + key.Origin + ":" + key.IPType
 		desiredActiveDecisions[metricKey] = crowdsec.Metric{
 			Name:   "active_decisions",
-			Unit:   "ip",
+			Unit:   "decision",
 			Value:  count,
 			Labels: map[string]string{"origin": key.Origin, "ip_type": key.IPType},
 		}
