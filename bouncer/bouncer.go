@@ -471,8 +471,8 @@ func (b *Bouncer) checkDecisionCache(ctx context.Context, parsed *ParsedRequest)
 	}
 
 	if decision.Type == nil {
-		logger.Debug("decision has no type", slog.String("ip", parsed.RealIP))
-		return NewCheckedRequest(parsed.RealIP, "allow", "no decision type", cleanOrigin, http.StatusOK, nil, "", parsed, nil)
+		logger.Warn("decision has no type, denying", slog.String("ip", parsed.RealIP))
+		return NewCheckedRequest(parsed.RealIP, "ban", "no decision type", crowdsec.DecisionOrigin(decision), b.getBanStatusCode(), decision, "", parsed, nil)
 	}
 
 	decisionType := strings.ToLower(*decision.Type)
@@ -488,8 +488,8 @@ func (b *Bouncer) checkDecisionCache(ctx context.Context, parsed *ParsedRequest)
 	case "captcha":
 		return NewCheckedRequest(parsed.RealIP, "captcha", "crowdsec captcha", crowdsec.DecisionOrigin(decision), http.StatusFound, decision, "", parsed, nil)
 	default:
-		logger.Debug("unhandled decision type, allowing", "type", decisionType, slog.String("ip", parsed.RealIP))
-		return NewCheckedRequest(parsed.RealIP, "allow", "decision allows", cleanOrigin, http.StatusOK, nil, "", parsed, nil)
+		logger.Warn("unhandled decision type, denying", "type", decisionType, slog.String("ip", parsed.RealIP))
+		return NewCheckedRequest(parsed.RealIP, "ban", "unhandled decision type", crowdsec.DecisionOrigin(decision), b.getBanStatusCode(), decision, "", parsed, nil)
 	}
 }
 
@@ -507,6 +507,7 @@ func (b *Bouncer) checkCaptcha(ctx context.Context, parsed *ParsedRequest, decis
 		origin = crowdsec.DecisionOrigin(decision)
 	}
 	if !b.CaptchaService.IsEnabled() {
+		logger.Warn("captcha required but captcha service disabled, allowing", slog.String("ip", parsed.RealIP))
 		return NewCheckedRequest(parsed.RealIP, "allow", "captcha disabled", origin, http.StatusOK, nil, "", parsed, nil)
 	}
 	stop := b.PrometheusRecorder.ObserveComponentDuration("captcha")

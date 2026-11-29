@@ -1007,6 +1007,68 @@ func TestBouncer_Check(t *testing.T) {
 		assert.Equal(t, want, got)
 	})
 
+	t.Run("bouncer denies an unrecognised remediation", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		decisionCache := remediationmocks.NewMockDecisionCache(ctrl)
+		r := newTestBouncer(t, config.Config{}, decisionCache, waf.NewNoopWAF(), captcha.NewNoopCaptchaService(), newMetricsService(t))
+
+		decision := &models.Decision{Type: new("geo_block"), Origin: new("cscli"), Scope: new("Ip"), Value: new("23.23.23.23")}
+		decisionCache.EXPECT().GetDecision(gomock.Any(), "23.23.23.23").Return(decision, nil)
+
+		got := r.Check(t.Context(), mkCheckRequest("23.23.23.23", "http", "example.com", "/foo", "GET", "HTTP/1.1", ""))
+		want := NewCheckedRequest("23.23.23.23", "ban", "unhandled decision type", "cscli", 403, decision, "", &ParsedRequest{
+			IP:           "23.23.23.23",
+			RealIP:       "23.23.23.23",
+			ParsedRealIP: netip.MustParseAddr("23.23.23.23"),
+			Headers:      nil,
+			Cookies:      nil,
+			URL:          url.URL{Scheme: "http", Host: "example.com", Path: "/foo"},
+			Method:       "GET",
+			UserAgent:    "UT",
+			Body:         nil,
+			ProtoMajor:   1,
+			ProtoMinor:   1,
+			ID:           "",
+		}, nil)
+		assert.Equal(t, want, got)
+
+		assert.Equal(t, map[string]crowdsec.Metric{
+			"processed:ipv4": {Name: "processed", Unit: "request", Value: 1, Labels: map[string]string{"ip_type": "ipv4"}},
+			"cscli:ipv4":     {Name: "dropped", Unit: "request", Value: 1, Labels: map[string]string{"origin": "cscli", "ip_type": "ipv4"}},
+		}, r.MetricsService.GetSnapshot())
+	})
+
+	t.Run("bouncer denies a decision with no type", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		decisionCache := remediationmocks.NewMockDecisionCache(ctrl)
+		r := newTestBouncer(t, config.Config{}, decisionCache, waf.NewNoopWAF(), captcha.NewNoopCaptchaService(), newMetricsService(t))
+
+		decision := &models.Decision{Origin: new("CAPI"), Scope: new("Ip"), Value: new("24.24.24.24")}
+		decisionCache.EXPECT().GetDecision(gomock.Any(), "24.24.24.24").Return(decision, nil)
+
+		got := r.Check(t.Context(), mkCheckRequest("24.24.24.24", "http", "example.com", "/foo", "GET", "HTTP/1.1", ""))
+		want := NewCheckedRequest("24.24.24.24", "ban", "no decision type", "CAPI", 403, decision, "", &ParsedRequest{
+			IP:           "24.24.24.24",
+			RealIP:       "24.24.24.24",
+			ParsedRealIP: netip.MustParseAddr("24.24.24.24"),
+			Headers:      nil,
+			Cookies:      nil,
+			URL:          url.URL{Scheme: "http", Host: "example.com", Path: "/foo"},
+			Method:       "GET",
+			UserAgent:    "UT",
+			Body:         nil,
+			ProtoMajor:   1,
+			ProtoMinor:   1,
+			ID:           "",
+		}, nil)
+		assert.Equal(t, want, got)
+
+		assert.Equal(t, map[string]crowdsec.Metric{
+			"processed:ipv4": {Name: "processed", Unit: "request", Value: 1, Labels: map[string]string{"ip_type": "ipv4"}},
+			"CAPI:ipv4":      {Name: "dropped", Unit: "request", Value: 1, Labels: map[string]string{"origin": "CAPI", "ip_type": "ipv4"}},
+		}, r.MetricsService.GetSnapshot())
+	})
+
 	t.Run("bouncer error", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		decisionCache := remediationmocks.NewMockDecisionCache(ctrl)
