@@ -932,7 +932,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 		assert.Equal(t, map[string]crowdsec.Metric{
 			"active_decisions:cscli:ipv4": {
 				Name:   "active_decisions",
-				Unit:   "ip",
+				Unit:   "decision",
 				Value:  1,
 				Labels: map[string]string{"origin": "cscli", "ip_type": "ipv4"},
 			},
@@ -942,8 +942,8 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 	t.Run("reconcile removes stale metrics", func(t *testing.T) {
 		dc, metricsService := newCacheWithMetrics(t)
 
-		metricsService.Set("active_decisions:cscli:ban:ipv4", "active_decisions", "ip", 1, map[string]string{"origin": "cscli", "remediation": "ban", "ip_type": "ipv4"})
-		metricsService.Set("active_decisions:CAPI:captcha:ipv6", "active_decisions", "ip", 1, map[string]string{"origin": "CAPI", "remediation": "captcha", "ip_type": "ipv6"})
+		metricsService.Set("active_decisions:cscli:ban:ipv4", "active_decisions", "decision", 1, map[string]string{"origin": "cscli", "remediation": "ban", "ip_type": "ipv4"})
+		metricsService.Set("active_decisions:CAPI:captcha:ipv6", "active_decisions", "decision", 1, map[string]string{"origin": "CAPI", "remediation": "captcha", "ip_type": "ipv6"})
 
 		ban := models.Decision{
 			Value:  new("192.168.1.100"),
@@ -957,7 +957,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 		assert.Equal(t, map[string]crowdsec.Metric{
 			"active_decisions:cscli:ipv4": {
 				Name:   "active_decisions",
-				Unit:   "ip",
+				Unit:   "decision",
 				Value:  1,
 				Labels: map[string]string{"origin": "cscli", "ip_type": "ipv4"},
 			},
