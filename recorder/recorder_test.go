@@ -24,6 +24,7 @@ func TestRecorder_NilReg_NoOp(t *testing.T) {
 	r.SetDecisionCacheSize("capi", 0)
 	r.IncCaptchaChallengesTotal()
 	r.IncCaptchaVerificationsTotal("success")
+	r.IncCaptchaDisabledTotal()
 	r.IncRateLimitedTotal()
 	r.SetLAPIStreamConnected(true)
 	r.SetLAPILastSyncTimestamp()
@@ -52,6 +53,16 @@ func TestRecorder_IncRequestsTotal(t *testing.T) {
 
 		assert.Equal(t, float64(1), testutil.ToFloat64(m.RequestsTotal.WithLabelValues("challenge")))
 	})
+}
+
+func TestRecorder_IncCaptchaDisabledTotal(t *testing.T) {
+	r, m := newTestRecorder(t)
+	r.now = func() time.Time { return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+	r.IncCaptchaDisabledTotal()
+	r.IncCaptchaDisabledTotal()
+
+	assert.Equal(t, float64(2), testutil.ToFloat64(m.CaptchaDisabledTotal))
 }
 
 func TestRecorder_IncWAFRequestsTotal(t *testing.T) {

@@ -508,6 +508,7 @@ func (b *Bouncer) checkCaptcha(ctx context.Context, parsed *ParsedRequest, decis
 	}
 	if !b.CaptchaService.IsEnabled() {
 		logger.Warn("captcha required but captcha service disabled, allowing", slog.String("ip", parsed.RealIP))
+		b.PrometheusRecorder.IncCaptchaDisabledTotal()
 		return NewCheckedRequest(parsed.RealIP, "allow", "captcha disabled", origin, http.StatusOK, nil, "", parsed, nil)
 	}
 	stop := b.PrometheusRecorder.ObserveComponentDuration("captcha")
