@@ -68,7 +68,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		decision := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
-		dc.decisions.Set("192.168.1.100", decision)
+		dc.setDecision("192.168.1.100", decision)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
@@ -77,10 +77,140 @@ func TestCache_GetDecision(t *testing.T) {
 		assert.Equal(t, decision, *got)
 	})
 
+	t.Run("re-delivery of the same remediation replaces it", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		ban := models.Decision{Value: new("192.168.1.100"), Type: new("ban"), Until: "2026-11-28T00:00:00Z"}
+		extended := models.Decision{Value: new("192.168.1.100"), Type: new("ban"), Until: "2026-11-29T00:00:00Z"}
+		dc.setDecision("192.168.1.100", ban)
+		dc.setDecision("192.168.1.100", extended)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, extended, *got)
+	})
+
+	t.Run("ban outranks captcha for the same ip", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("captcha")})
+		dc.setDecision("192.168.1.100", want)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("ban outranks an unrecognised remediation for the same ip", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
+		dc.setDecision("192.168.1.100", want)
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("geo_block")})
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("unrecognised remediation outranks captcha for the same ip", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("geo_block")}
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("captcha")})
+		dc.setDecision("192.168.1.100", want)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("tie between unrecognised remediations resolves by name", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("account_taken_over")}
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("zeta_block")})
+		dc.setDecision("192.168.1.100", want)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("deleting a captcha leaves the ban", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
+		captcha := models.Decision{Value: new("192.168.1.100"), Type: new("captcha")}
+		dc.setDecision("192.168.1.100", want)
+		dc.setDecision("192.168.1.100", captcha)
+		dc.deleteDecision("192.168.1.100", captcha)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("deleting a ban restores the captcha", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		ban := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("captcha")}
+		dc.setDecision("192.168.1.100", ban)
+		dc.setDecision("192.168.1.100", want)
+		dc.deleteDecision("192.168.1.100", ban)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("deleting a decision with no type removes every remediation", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("captcha")})
+		dc.deleteDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100")})
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("deleting an absent remediation leaves the cache untouched", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
+		dc.setDecision("192.168.1.100", want)
+		dc.deleteDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("captcha")})
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
 	t.Run("decision not found in cache", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "192.168.1.99")
@@ -92,7 +222,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("192.168.1.100"), Type: new("ban")}
-		dc.decisions.Set("192.168.1.100", want)
+		dc.setDecision("192.168.1.100", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
@@ -105,7 +235,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("2001:db8::1"), Type: new("captcha")}
-		dc.decisions.Set("2001:db8::1", want)
+		dc.setDecision("2001:db8::1", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "2001:db8::1")
@@ -118,7 +248,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")}
-		dc.decisions.Set("10.0.0.0/8", want)
+		dc.setDecision("10.0.0.0/8", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.1.2.3")
@@ -131,7 +261,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("2001:db8::/32"), Type: new("ban"), Scope: new("Range")}
-		dc.decisions.Set("2001:db8::/32", want)
+		dc.setDecision("2001:db8::/32", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "2001:db8::abcd")
@@ -143,7 +273,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("no match", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "172.16.0.1")
@@ -154,9 +284,9 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("exact ip overrides cidr", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
 		want := models.Decision{Value: new("10.0.0.50"), Type: new("captcha"), Scope: new("Ip")}
-		dc.decisions.Set("10.0.0.50", want)
+		dc.setDecision("10.0.0.50", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.0.0.50")
@@ -168,9 +298,9 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("more specific cidr overrides broader", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
 		want := models.Decision{Value: new("10.1.0.0/16"), Type: new("captcha"), Scope: new("Range")}
-		dc.decisions.Set("10.1.0.0/16", want)
+		dc.setDecision("10.1.0.0/16", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.1.5.5")
@@ -183,8 +313,8 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("1.2.3.4"), Type: new("ban")}
-		dc.decisions.Set("1.2.3.4", want)
-		dc.decisions.Set("bad-key", models.Decision{Value: new("not-an-ip"), Type: new("ban")})
+		dc.setDecision("1.2.3.4", want)
+		dc.setDecision("bad-key", models.Decision{Value: new("not-an-ip"), Type: new("ban")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "1.2.3.4")
@@ -200,7 +330,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("invalid ip format returns nil", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("1.2.3.4", models.Decision{Value: new("1.2.3.4"), Type: new("ban")})
+		dc.setDecision("1.2.3.4", models.Decision{Value: new("1.2.3.4"), Type: new("ban")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "not-an-ip")
@@ -211,9 +341,9 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("rebuild after delete removes entry", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
+		dc.setDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
-		dc.decisions.Delete("192.168.1.100")
+		dc.deleteDecision("192.168.1.100", models.Decision{Value: new("192.168.1.100"), Type: new("ban")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "192.168.1.100")
@@ -225,7 +355,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("::ffff:10.0.0.0/104"), Type: new("ban"), Scope: new("Range")}
-		dc.decisions.Set("::ffff:10.0.0.0/104", want)
+		dc.setDecision("::ffff:10.0.0.0/104", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.5.5.5")
@@ -237,7 +367,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("ipv4 mapped ipv6 cidr with bits less than 96 skipped", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("::ffff:10.0.0.0/64", models.Decision{Value: new("::ffff:10.0.0.0/64"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("::ffff:10.0.0.0/64", models.Decision{Value: new("::ffff:10.0.0.0/64"), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.5.5.5")
@@ -248,7 +378,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("host prefix range decision skipped from cidr index", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.1/32", models.Decision{Value: new("10.0.0.1/32"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("10.0.0.1/32", models.Decision{Value: new("10.0.0.1/32"), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.0.0.1")
@@ -259,7 +389,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("ipv6 host prefix range decision skipped from cidr index", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("2001:db8::1/128", models.Decision{Value: new("2001:db8::1/128"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("2001:db8::1/128", models.Decision{Value: new("2001:db8::1/128"), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "2001:db8::1")
@@ -270,7 +400,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("ip scope decision with cidr value excluded from cidr index", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Ip")})
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Ip")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.5.5.5")
@@ -281,7 +411,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("nil decision value skipped", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("nil-key", models.Decision{Value: nil, Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("nil-key", models.Decision{Value: nil, Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.0.0.1")
@@ -292,7 +422,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("empty decision value skipped", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("empty-key", models.Decision{Value: new(""), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("empty-key", models.Decision{Value: new(""), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.0.0.1")
@@ -303,7 +433,7 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("whitespace decision value skipped", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("ws-key", models.Decision{Value: new("   "), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("ws-key", models.Decision{Value: new("   "), Type: new("ban"), Scope: new("Range")})
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.0.0.1")
@@ -315,7 +445,7 @@ func TestCache_GetDecision(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
 		want := models.Decision{Value: new("10.5.0.0/8"), Type: new("ban"), Scope: new("Range")}
-		dc.decisions.Set("10.5.0.0/8", want)
+		dc.setDecision("10.5.0.0/8", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.1.2.3")
@@ -327,9 +457,9 @@ func TestCache_GetDecision(t *testing.T) {
 	t.Run("overlapping ipv6 cidrs longest prefix match", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("2001:db8::/32", models.Decision{Value: new("2001:db8::/32"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("2001:db8::/32", models.Decision{Value: new("2001:db8::/32"), Type: new("ban"), Scope: new("Range")})
 		want := models.Decision{Value: new("2001:db8:1::/48"), Type: new("captcha"), Scope: new("Range")}
-		dc.decisions.Set("2001:db8:1::/48", want)
+		dc.setDecision("2001:db8:1::/48", want)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "2001:db8:1::5")
@@ -338,10 +468,38 @@ func TestCache_GetDecision(t *testing.T) {
 		assert.Equal(t, want, *got)
 	})
 
+	t.Run("weaker remediation does not displace a banned prefix", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		want := models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")}
+		dc.setDecision("10.0.0.0/8", want)
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("captcha"), Scope: new("Range")})
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "10.1.1.1")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
+	t.Run("banning a prefix displaces its captcha", func(t *testing.T) {
+		dc := newCache(t)
+		dc.syncComplete.Store(true)
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("captcha"), Scope: new("Range")})
+		want := models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")}
+		dc.setDecision("10.0.0.0/8", want)
+		dc.cidrs.Store(dc.buildIndex(t.Context()))
+
+		got, err := dc.GetDecision(t.Context(), "10.1.1.1")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, *got)
+	})
+
 	t.Run("nil cidrs table falls through to nil result", func(t *testing.T) {
 		dc := newCache(t)
 		dc.syncComplete.Store(true)
-		dc.decisions.Set("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
+		dc.setDecision("10.0.0.0/8", models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")})
 
 		got, err := dc.GetDecision(t.Context(), "10.5.5.5")
 		require.NoError(t, err)
@@ -353,8 +511,8 @@ func TestCache_GetDecision(t *testing.T) {
 		dc.syncComplete.Store(true)
 		ban := models.Decision{Value: new("10.0.0.0/8"), Type: new("ban"), Scope: new("Range")}
 		captcha := models.Decision{Value: new("172.16.0.0/12"), Type: new("captcha"), Scope: new("Range")}
-		dc.decisions.Set("10.0.0.0/8", ban)
-		dc.decisions.Set("172.16.0.0/12", captcha)
+		dc.setDecision("10.0.0.0/8", ban)
+		dc.setDecision("172.16.0.0/12", captcha)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "10.1.1.1")
@@ -367,7 +525,7 @@ func TestCache_GetDecision(t *testing.T) {
 		require.NotNil(t, got2)
 		assert.Equal(t, captcha, *got2)
 
-		dc.decisions.Delete("10.0.0.0/8")
+		dc.deleteDecision("10.0.0.0/8", ban)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got3, err := dc.GetDecision(t.Context(), "10.1.1.1")
@@ -385,8 +543,8 @@ func TestCache_GetDecision(t *testing.T) {
 		dc.syncComplete.Store(true)
 		wantBan := models.Decision{Value: new("1.2.3.4"), Type: new("ban"), Scope: new("Ip")}
 		wantCaptcha := models.Decision{Value: new("5.6.7.8"), Type: new("captcha"), Scope: new("Ip")}
-		dc.decisions.Set("1.2.3.4", wantBan)
-		dc.decisions.Set("5.6.7.8", wantCaptcha)
+		dc.setDecision("1.2.3.4", wantBan)
+		dc.setDecision("5.6.7.8", wantCaptcha)
 		dc.cidrs.Store(dc.buildIndex(t.Context()))
 
 		got, err := dc.GetDecision(t.Context(), "1.2.3.4")
@@ -411,13 +569,13 @@ func makeDecisions(tb testing.TB, ctx context.Context, count int, cidrRatio floa
 	for i := 0; i < count-cidrCount; i++ {
 		ip := fmt.Sprintf("10.%d.%d.%d", (i>>16)&0xff, (i>>8)&0xff, i&0xff)
 		dec := models.Decision{Value: new(ip), Type: new("ban"), Scope: new("Ip")}
-		dc.decisions.Set(ip, dec)
+		dc.setDecision(ip, dec)
 	}
 
 	for i := range cidrCount {
 		cidr := fmt.Sprintf("172.%d.0.0/16", i%256)
 		dec := models.Decision{Value: new(cidr), Type: new("ban"), Scope: new("Range")}
-		dc.decisions.Set(cidr, dec)
+		dc.setDecision(cidr, dec)
 	}
 
 	dc.cidrs.Store(dc.buildIndex(ctx))
@@ -568,9 +726,9 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Origin: new("CAPI"),
 		}
 
-		dc.decisions.Set(*ban.Value, ban)
-		dc.decisions.Set("192.168.1.101", ban)
-		dc.decisions.Set(*captcha.Value, captcha)
+		dc.setDecision(*ban.Value, ban)
+		dc.setDecision("192.168.1.101", ban)
+		dc.setDecision(*captcha.Value, captcha)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "cscli", Remediation: "ban", IPType: "ipv4"}:    2,
@@ -592,9 +750,9 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Origin: new("CAPI"),
 		}
 
-		dc.decisions.Set(*ban.Value, ban)
-		dc.decisions.Set(*captcha.Value, captcha)
-		dc.decisions.Delete(*ban.Value)
+		dc.setDecision(*ban.Value, ban)
+		dc.setDecision(*captcha.Value, captcha)
+		dc.deleteDecision(*ban.Value, ban)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "CAPI", Remediation: "captcha", IPType: "ipv6"}: 1,
@@ -611,7 +769,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Scenario: new("blocklist-name"),
 		}
 
-		dc.decisions.Set(*list.Value, list)
+		dc.setDecision(*list.Value, list)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "lists:blocklist-name", Remediation: "ban", IPType: "ipv4"}: 1,
@@ -632,8 +790,8 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Origin: new("cscli"),
 		}
 
-		dc.decisions.Set(*invalid.Value, invalid)
-		dc.decisions.Set(*ban.Value, ban)
+		dc.setDecision(*invalid.Value, invalid)
+		dc.setDecision(*ban.Value, ban)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "cscli", Remediation: "ban", IPType: "ipv4"}: 1,
@@ -656,8 +814,8 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Scope:  new("Range"),
 		}
 
-		dc.decisions.Set(*ipv4Range.Value, ipv4Range)
-		dc.decisions.Set(*ipv6Range.Value, ipv6Range)
+		dc.setDecision(*ipv4Range.Value, ipv4Range)
+		dc.setDecision(*ipv6Range.Value, ipv6Range)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "cscli", Remediation: "ban", IPType: "ipv4"}: 1,
@@ -665,7 +823,30 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 		}, dc.GetOriginRemediationIPTypeCounts())
 	})
 
-	t.Run("overwrite with same value does not double count", func(t *testing.T) {
+	t.Run("refresh of the same remediation does not double count", func(t *testing.T) {
+		dc := newCache(t)
+
+		ban := models.Decision{
+			Value:  new("192.168.1.100"),
+			Type:   new("ban"),
+			Origin: new("cscli"),
+		}
+		extended := models.Decision{
+			Value:  new("192.168.1.100"),
+			Type:   new("ban"),
+			Origin: new("cscli"),
+			Until:  "2026-11-29T00:00:00Z",
+		}
+
+		dc.setDecision(*ban.Value, ban)
+		dc.setDecision(*extended.Value, extended)
+
+		assert.Equal(t, map[OriginRemediationIPType]int64{
+			{Origin: "cscli", Remediation: "ban", IPType: "ipv4"}: 1,
+		}, dc.GetOriginRemediationIPTypeCounts())
+	})
+
+	t.Run("distinct remediations for one ip count as two decisions", func(t *testing.T) {
 		dc := newCache(t)
 
 		ban := models.Decision{
@@ -679,11 +860,12 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Origin: new("CAPI"),
 		}
 
-		dc.decisions.Set(*ban.Value, ban)
-		dc.decisions.Set(*captcha.Value, captcha)
+		dc.setDecision(*ban.Value, ban)
+		dc.setDecision(*captcha.Value, captcha)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "CAPI", Remediation: "captcha", IPType: "ipv4"}: 1,
+			{Origin: "cscli", Remediation: "ban", IPType: "ipv4"}:    1,
 		}, dc.GetOriginRemediationIPTypeCounts())
 	})
 
@@ -695,7 +877,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Type:  new("ban"),
 		}
 
-		dc.decisions.Set(*ban.Value, ban)
+		dc.setDecision(*ban.Value, ban)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "crowdsec", Remediation: "ban", IPType: "ipv4"}: 1,
@@ -710,7 +892,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Origin: new("cscli"),
 		}
 
-		dc.decisions.Set(*ban.Value, ban)
+		dc.setDecision(*ban.Value, ban)
 
 		assert.Equal(t, map[OriginRemediationIPType]int64{
 			{Origin: "cscli", Remediation: "", IPType: "ipv4"}: 1,
@@ -725,7 +907,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Type:   new("ban"),
 			Origin: new("cscli"),
 		}
-		dc.decisions.Set(*ban.Value, ban)
+		dc.setDecision(*ban.Value, ban)
 
 		dc.reconcileActiveDecisionMetrics()
 
@@ -750,7 +932,7 @@ func TestCache_ActiveDecisionsByOriginRemediationIPType(t *testing.T) {
 			Type:   new("ban"),
 			Origin: new("cscli"),
 		}
-		dc.decisions.Set(*ban.Value, ban)
+		dc.setDecision(*ban.Value, ban)
 
 		dc.reconcileActiveDecisionMetrics()
 

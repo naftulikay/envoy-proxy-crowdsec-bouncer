@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -33,9 +34,19 @@ type originIPType struct {
 	IPType string
 }
 
+const (
+	remediationBan       = "ban"
+	remediationCaptcha   = "captcha"
+	remediationChallenge = "challenge"
+
+	severityDeny    = 3
+	severityUnknown = 2
+	severityProve   = 1
+)
+
 type Cache struct {
 	stream         *csbouncer.StreamBouncer
-	decisions      *cache.Cache[string, models.Decision]
+	decisions      *cache.Cache[string, map[string]models.Decision]
 	MetricsService *crowdsec.MetricsService
 	prom           *recorder.Recorder
 	knownOrigins   *cache.Cache[string, struct{}]
@@ -54,7 +65,7 @@ func NewCache(cfg config.Bouncer, metricsService *crowdsec.MetricsService, prom 
 	}
 	dc := &Cache{
 		stream:         stream,
-		decisions:      cache.New[string, models.Decision](),
+		decisions:      cache.New[string, map[string]models.Decision](),
 		MetricsService: metricsService,
 		prom:           prom,
 		knownOrigins:   cache.New[string, struct{}](),
@@ -122,8 +133,11 @@ func (dc *Cache) GetDecision(ctx context.Context, ip string) (*models.Decision, 
 		return nil, errors.New("no ip found")
 	}
 
-	if decision, ok := dc.decisions.Get(ip); ok {
-		return &decision, nil
+	if slots, ok := dc.decisions.Get(ip); ok {
+		decision, found := selectDecision(slots)
+		if found {
+			return &decision, nil
+		}
 	}
 
 	if cidrs := dc.cidrs.Load(); cidrs != nil {
@@ -159,13 +173,8 @@ func (dc *Cache) GetOriginCounts() map[string]int {
 		originCounts[origin] = 0
 	}
 
-	if dc.decisions == nil {
-		return originCounts
-	}
-
-	for _, key := range dc.decisions.Keys() {
-		decision, exists := dc.decisions.Get(key)
-		if exists && decision.Origin != nil {
+	for _, decision := range dc.allDecisions() {
+		if decision.Origin != nil {
 			originCounts[*decision.Origin]++
 		}
 	}
@@ -175,14 +184,7 @@ func (dc *Cache) GetOriginCounts() map[string]int {
 
 func (dc *Cache) GetOriginRemediationIPTypeCounts() map[OriginRemediationIPType]int64 {
 	counts := make(map[OriginRemediationIPType]int64)
-	if dc.decisions == nil {
-		return counts
-	}
-	for _, key := range dc.decisions.Keys() {
-		decision, ok := dc.decisions.Get(key)
-		if !ok {
-			continue
-		}
+	for _, decision := range dc.allDecisions() {
 		ipType := decisionIPType(decision)
 		if ipType == "" {
 			continue
@@ -199,14 +201,7 @@ func (dc *Cache) GetOriginRemediationIPTypeCounts() map[OriginRemediationIPType]
 
 func (dc *Cache) getOriginIPTypeCounts() map[originIPType]int64 {
 	counts := make(map[originIPType]int64)
-	if dc.decisions == nil {
-		return counts
-	}
-	for _, key := range dc.decisions.Keys() {
-		decision, ok := dc.decisions.Get(key)
-		if !ok {
-			continue
-		}
+	for _, decision := range dc.allDecisions() {
 		ipType := decisionIPType(decision)
 		if ipType == "" {
 			continue
@@ -214,6 +209,105 @@ func (dc *Cache) getOriginIPTypeCounts() map[originIPType]int64 {
 		counts[originIPType{Origin: crowdsec.DecisionOrigin(&decision), IPType: ipType}]++
 	}
 	return counts
+}
+
+func (dc *Cache) allDecisions() []models.Decision {
+	if dc.decisions == nil {
+		return nil
+	}
+
+	decisions := make([]models.Decision, 0, dc.decisions.Size())
+	for _, key := range dc.decisions.Keys() {
+		slots, ok := dc.decisions.Get(key)
+		if !ok {
+			continue
+		}
+		for _, decision := range slots {
+			decisions = append(decisions, decision)
+		}
+	}
+
+	return decisions
+}
+
+func (dc *Cache) setDecision(value string, decision models.Decision) {
+	slots, ok := dc.decisions.Get(value)
+	merged := make(map[string]models.Decision, len(slots)+1)
+	if ok {
+		for remediation, existing := range slots {
+			merged[remediation] = existing
+		}
+	}
+
+	merged[decisionRemediation(decision)] = decision
+	dc.decisions.Set(value, merged)
+}
+
+func (dc *Cache) deleteDecision(value string, decision models.Decision) {
+	slots, ok := dc.decisions.Get(value)
+	if !ok {
+		return
+	}
+
+	remediation := decisionRemediation(decision)
+	if remediation == "" {
+		dc.decisions.Delete(value)
+		return
+	}
+
+	if _, present := slots[remediation]; !present {
+		return
+	}
+
+	remaining := make(map[string]models.Decision, len(slots)-1)
+	for key, existing := range slots {
+		if key == remediation {
+			continue
+		}
+		remaining[key] = existing
+	}
+
+	if len(remaining) == 0 {
+		dc.decisions.Delete(value)
+		return
+	}
+
+	dc.decisions.Set(value, remaining)
+}
+
+func remediationSeverity(remediation string) int {
+	switch remediation {
+	case remediationBan:
+		return severityDeny
+	case remediationCaptcha, remediationChallenge:
+		return severityProve
+	}
+
+	return severityUnknown
+}
+
+func selectDecision(slots map[string]models.Decision) (models.Decision, bool) {
+	var selected models.Decision
+	found := false
+
+	for _, remediation := range sortedRemediations(slots) {
+		if !found || remediationSeverity(remediation) > remediationSeverity(decisionRemediation(selected)) {
+			selected = slots[remediation]
+			found = true
+		}
+	}
+
+	return selected, found
+}
+
+func sortedRemediations(slots map[string]models.Decision) []string {
+	remediations := make([]string, 0, len(slots))
+	for remediation := range slots {
+		remediations = append(remediations, remediation)
+	}
+	sort.Strings(remediations)
+
+	return remediations
 }
 
 func decisionIPType(decision models.Decision) string {
@@ -275,12 +369,7 @@ func (dc *Cache) buildIndex(ctx context.Context) *bart.Table[models.Decision] {
 
 	var newCidrs bart.Table[models.Decision]
 
-	for _, key := range dc.decisions.Keys() {
-		decision, ok := dc.decisions.Get(key)
-		if !ok {
-			continue
-		}
-
+	for _, decision := range dc.allDecisions() {
 		if decision.Value == nil {
 			continue
 		}
@@ -311,6 +400,11 @@ func (dc *Cache) buildIndex(ctx context.Context) *bart.Table[models.Decision] {
 		}
 
 		if prefix.Bits() == prefix.Addr().BitLen() {
+			continue
+		}
+
+		existing, ok := newCidrs.Get(prefix)
+		if ok && remediationSeverity(decisionRemediation(existing)) >= remediationSeverity(decisionRemediation(decision)) {
 			continue
 		}
 
@@ -354,7 +448,10 @@ func (dc *Cache) Sync(ctx context.Context) error {
 				}
 
 				logger.Debug("deleting decision", "decision", decision)
-				dc.decisions.Delete(*decision.Value)
+				if decision.Type == nil {
+					logger.Warn("deleting decision with no type, removing every remediation for value", slog.String("value", *decision.Value))
+				}
+				dc.deleteDecision(*decision.Value, *decision)
 				if decision.Origin != nil {
 					dc.prom.IncLAPIDecisionsDeletedTotal(*decision.Origin)
 				}
@@ -368,7 +465,7 @@ func (dc *Cache) Sync(ctx context.Context) error {
 					continue
 				}
 				logger.Debug("received new decision", "decision", decision)
-				dc.decisions.Set(*decision.Value, *decision)
+				dc.setDecision(*decision.Value, *decision)
 				if decision.Origin != nil {
 					dc.knownOrigins.Set(*decision.Origin, struct{}{})
 					dc.prom.IncLAPIDecisionsAddedTotal(*decision.Origin)
