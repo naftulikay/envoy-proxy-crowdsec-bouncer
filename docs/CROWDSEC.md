@@ -15,6 +15,9 @@ How the bouncer integrates with CrowdSec. For configuration options see the [Con
 The bouncer uses CrowdSec's stream mode. It maintains a local in-memory cache of decisions synced from the local crowdsec instance.
 
 Until the first decision sync completes, decision lookups return an error instead of treating the uninitialized cache as an empty decision list. The ext_authz server returns gRPC Unavailable for these requests; configure the gateway to fail closed on authorization errors. After a successful initial sync, an empty decision list allows normal traffic. Explicit exempt IPs and disabled-bouncer mode retain their configured behavior. This startup check does not impose a maximum age on an already initialized cache during a later LAPI outage.
+
+CrowdSec's decision vocabulary is open: `ban`, `captcha`, and any custom remediation a scenario or a `cscli` entry introduces. The bouncer enforces `ban` with the configured ban status code and `captcha` with a CAPTCHA challenge; any other remediation, and any decision carrying no type at all, is denied as a ban and logged at warn level, so an unrecognised remediation never becomes a silent allow. A single IP can hold several remediations at once — the cache keeps one slot per remediation, applies the most severe, and leaves the others in force when one expires.
+
 ### Generating an API Key
 
 ```bash
