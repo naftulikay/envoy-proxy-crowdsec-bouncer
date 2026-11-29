@@ -25,6 +25,7 @@ type Metrics struct {
 	CaptchaPendingChallenges      prometheus.Gauge
 	CaptchaExpiredChallengesTotal prometheus.Counter
 	CaptchaErrorsTotal            prometheus.Counter
+	CaptchaDisabledTotal          prometheus.Counter
 
 	requestsTotalChildren     map[string]prometheus.Counter
 	wafRequestsTotalChildren  map[string]prometheus.Counter
@@ -124,6 +125,11 @@ func newMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name:      "captcha_errors_total",
 			Help:      "Total number of captcha service errors.",
 		}),
+		CaptchaDisabledTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "captcha_disabled_total",
+			Help:      "Total number of captcha verdicts allowed because the captcha service is disabled.",
+		}),
 	}
 
 	collectors := []prometheus.Collector{
@@ -143,6 +149,7 @@ func newMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		m.CaptchaPendingChallenges,
 		m.CaptchaExpiredChallengesTotal,
 		m.CaptchaErrorsTotal,
+		m.CaptchaDisabledTotal,
 	}
 
 	for _, c := range collectors {
@@ -330,4 +337,11 @@ func (r *Recorder) IncCaptchaErrorsTotal() {
 		return
 	}
 	r.m.CaptchaErrorsTotal.Inc()
+}
+
+func (r *Recorder) IncCaptchaDisabledTotal() {
+	if r.m == nil {
+		return
+	}
+	r.m.CaptchaDisabledTotal.Inc()
 }

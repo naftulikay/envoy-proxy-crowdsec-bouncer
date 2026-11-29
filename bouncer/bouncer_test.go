@@ -1498,6 +1498,43 @@ func TestBouncer_Check(t *testing.T) {
 		assert.Equal(t, float64(1), testutil.ToFloat64(metrics.WAFRequestsTotal.WithLabelValues("allow")), "waf enabled should record waf_requests_total")
 	})
 
+	t.Run("captcha decision with captcha disabled records captcha_disabled_total", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		decisionCache := remediationmocks.NewMockDecisionCache(ctrl)
+		reg := prometheus.NewRegistry()
+		rec, err := recorder.New(reg)
+		require.NoError(t, err)
+
+		r, err := New(config.Config{WAF: config.WAF{Enabled: false}, Captcha: config.Captcha{Enabled: false}}, rec, decisionCache, waf.NewNoopWAF(), captcha.NewNoopCaptchaService(), nil)
+		require.NoError(t, err)
+
+		decisionCache.EXPECT().GetDecision(gomock.Any(), "10.0.0.11").Return(&models.Decision{Type: new("captcha")}, nil)
+
+		r.Check(t.Context(), mkCheckRequest("10.0.0.11", "https", "ex", "/ok", "GET", "HTTP/2", ""))
+
+		metrics := rec.GetMetrics()
+		assert.Equal(t, float64(1), testutil.ToFloat64(metrics.CaptchaDisabledTotal), "captcha verdict allowed with captcha disabled should record captcha_disabled_total")
+		assert.Equal(t, float64(1), testutil.ToFloat64(metrics.RequestsTotal.WithLabelValues("allow")), "captcha verdict allowed with captcha disabled should record requests_total allow")
+	})
+
+	t.Run("allow without captcha decision does not record captcha_disabled_total", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		decisionCache := remediationmocks.NewMockDecisionCache(ctrl)
+		reg := prometheus.NewRegistry()
+		rec, err := recorder.New(reg)
+		require.NoError(t, err)
+
+		r, err := New(config.Config{WAF: config.WAF{Enabled: false}, Captcha: config.Captcha{Enabled: false}}, rec, decisionCache, waf.NewNoopWAF(), captcha.NewNoopCaptchaService(), nil)
+		require.NoError(t, err)
+
+		decisionCache.EXPECT().GetDecision(gomock.Any(), "10.0.0.12").Return(nil, nil)
+
+		r.Check(t.Context(), mkCheckRequest("10.0.0.12", "https", "ex", "/ok", "GET", "HTTP/2", ""))
+
+		metrics := rec.GetMetrics()
+		assert.Zero(t, testutil.ToFloat64(metrics.CaptchaDisabledTotal), "allow with no captcha decision should not record captcha_disabled_total")
+	})
+
 	t.Run("exempt list bypasses all checks", func(t *testing.T) {
 		r := newTestBouncer(t, config.Config{ExemptIPs: []string{"10.0.0.0/8"}}, decisions.NewNoopCache(), waf.NewNoopWAF(), captcha.NewNoopCaptchaService(), nil)
 

@@ -42,6 +42,7 @@ All metrics use the `bouncer_` namespace.
 | `bouncer_captcha_pending_challenges` | Gauge | — | Challenge tokens issued and awaiting verification |
 | `bouncer_captcha_expired_challenges_total` | Counter | — | Challenge tokens that expired before verification |
 | `bouncer_captcha_errors_total` | Counter | — | CAPTCHA service errors |
+| `bouncer_captcha_disabled_total` | Counter | — | CAPTCHA verdicts allowed because the captcha service is disabled |
 
 ### Component Latency
 
