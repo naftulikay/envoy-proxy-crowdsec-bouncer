@@ -310,6 +310,16 @@ func sortedRemediations(slots map[string]models.Decision) []string {
 	return remediations
 }
 
+func displaces(existing models.Decision, candidate models.Decision) bool {
+	existingSeverity := remediationSeverity(decisionRemediation(existing))
+	candidateSeverity := remediationSeverity(decisionRemediation(candidate))
+	if candidateSeverity != existingSeverity {
+		return candidateSeverity > existingSeverity
+	}
+
+	return decisionRemediation(candidate) < decisionRemediation(existing)
+}
+
 func decisionIPType(decision models.Decision) string {
 	if decision.Value == nil {
 		return ""
@@ -404,7 +414,7 @@ func (dc *Cache) buildIndex(ctx context.Context) *bart.Table[models.Decision] {
 		}
 
 		existing, ok := newCidrs.Get(prefix)
-		if ok && remediationSeverity(decisionRemediation(existing)) >= remediationSeverity(decisionRemediation(decision)) {
+		if ok && !displaces(existing, decision) {
 			continue
 		}
 
