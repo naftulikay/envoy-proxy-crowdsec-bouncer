@@ -63,9 +63,6 @@ changelog:
       order: 999
 
 release:
-  github:
-    owner: kdwils
-    name: envoy-proxy-crowdsec-bouncer
   header: |
     - Added configurable HTTP server timeouts (`httpReadTimeout`, `httpWriteTimeout`, `httpIdleTimeout`, `httpMaxHeaderBytes`) and per-IP rate limiter tuning (`rateLimitRequestsPerSecond`, `rateLimitBurst`, `rateLimitTTL`, `rateLimitCleanupInterval`) under the `server` config block.
     - Fixed cache cleanup to reduce lock contention by collecting expired keys under a read lock before deleting.
