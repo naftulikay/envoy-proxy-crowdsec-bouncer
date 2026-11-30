@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -96,8 +97,9 @@ func wantRedirectResponse(challengeToken string) *auth.CheckResponse {
 }
 
 const (
-	agentUser = "appsec-agent"
-	agentPass = "appsec-pass"
+	agentUser       = "appsec-agent"
+	agentPass       = "appsec-pass"
+	captchaReadyURL = "http://localhost:8081/readyz"
 )
 
 type credFile struct {
@@ -314,6 +316,29 @@ func waitForServer(t *testing.T, addr string, timeout time.Duration) {
 	t.Fatalf("server at %s did not become ready within %v: %v", addr, timeout, lastErr)
 }
 
+func waitForHTTP(t *testing.T, url string, timeout time.Duration) {
+	t.Helper()
+
+	client := &http.Client{Timeout: time.Second}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatalf("malformed readiness URL %s: %v", url, err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return
+		}
+		lastErr = err
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("HTTP endpoint %s did not become ready within %v: %v", url, timeout, lastErr)
+}
+
 func waitForDecisionCache(t *testing.T, dc bouncer.DecisionCache, timeout time.Duration) {
 	t.Helper()
 
@@ -357,7 +382,7 @@ func waitForDecision(t *testing.T, dc bouncer.DecisionCache, ip string, present 
 	t.Fatalf("timed out waiting for decision for %s to be present=%v", ip, present)
 }
 
-func startServer(t *testing.T, ctx context.Context, srv *server.Server, addr string) func() {
+func startServer(t *testing.T, ctx context.Context, srv *server.Server, addr string, httpReadyURLs ...string) func() {
 	t.Helper()
 
 	serverCtx, cancel := context.WithCancel(ctx)
@@ -370,6 +395,10 @@ func startServer(t *testing.T, ctx context.Context, srv *server.Server, addr str
 	}()
 
 	waitForServer(t, addr, 10*time.Second)
+
+	for _, u := range httpReadyURLs {
+		waitForHTTP(t, u, 10*time.Second)
+	}
 
 	return func() {
 		cancel()

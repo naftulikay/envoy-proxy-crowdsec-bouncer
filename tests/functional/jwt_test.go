@@ -103,7 +103,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfg, testBouncer, captchaService, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -219,7 +219,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfg, testBouncer, captchaService, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -345,7 +345,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfgShortExpiry, testBouncer, captchaServiceShort, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -467,7 +467,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfgShortChallenge, testBouncer, captchaServiceShort, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		session, err := captchaServiceShort.CreateSession("127.0.0.1", "http://example.com/protected", "")
@@ -506,7 +506,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfg, testBouncer, captchaService, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -605,7 +605,7 @@ func testJWTCompleteVerificationFlow(t *testing.T, env *testEnv) {
 		require.NoError(t, err)
 
 		srv := server.NewServer(cfgNoReplay, testBouncer, captchaService, webhook.NewNoopNotifier(), templateStore, slogger, rec, nil)
-		stop := startServer(t, ctx, srv, "localhost:8080")
+		stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 		defer stop()
 
 		conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
