@@ -449,7 +449,7 @@ func testBouncerCaptcha(t *testing.T, env *testEnv) {
 	require.NoError(t, err)
 
 	srv := server.NewServer(cfg, testBouncer, testBouncer.CaptchaService, webhook.NewNoopNotifier(), templateStore, slogger, rec, reg)
-	stop := startServer(t, ctx, srv, "localhost:8080")
+	stop := startServer(t, ctx, srv, "localhost:8080", captchaReadyURL)
 	defer stop()
 
 	conn, err := grpc.NewClient("localhost:8080", grpc.WithTransportCredentials(insecure.NewCredentials()))
